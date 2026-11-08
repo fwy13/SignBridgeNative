@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "SignBridgeNative"
 include(":app")
+include(":logs")

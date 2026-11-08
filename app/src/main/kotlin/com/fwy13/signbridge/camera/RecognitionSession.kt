@@ -21,6 +21,7 @@ data class CaptureState(
     val count: Int = 0,
     val total: Int = 60,
     val prediction: Prediction? = null,
+    val confirmedPrediction: Prediction? = null,
     val error: String = "",
     val snapshot: JSONObject? = null,
     val modelId: String = "",
@@ -30,6 +31,7 @@ data class CaptureState(
 
 private data class InferenceOutcome(
     val epoch: Long,
+    val diagnosticsEpoch: Int = -1,
     val prediction: Prediction? = null,
     val snapshot: JSONObject? = null,
     val error: String = ""
@@ -49,18 +51,25 @@ class RecognitionSession(context: Context, val mode: String, private val result:
     private var pending: InferenceOutcome? = null
     private var epoch = 0L
     private val tracker = HandTracker()
-    private var sampler = FrameSampler()
+    // private var sampler = FrameSampler()
+    private var sampler = TimedFrameSampler()
+    private var diagnosticsEnabled = false
+    private var diagnosticsEpoch = 0
+    private var inferenceLogAt = 0L
+    private var decisionLogAt = 0L
     private var wordIntervalMs = 50L
     private var activeLabels = emptySet<String>()
     private val wordFrames = mutableListOf<FloatArray>()
     private val events = ArrayDeque<JSONObject>()
-    private var lastPredictionTime = 0L
+    // private var lastPredictionTime = 0L
+    private var lastSubmissionTime = 0L
     private var lastWordFrame = 0L
     private var lastHandSeen = 0L
     private var candidate = ""
     private var stableCount = 0
     private var committed = ""
     private var hadHand = false
+    private var consecutiveNoHands = 0
     private var current = CaptureState()
 
     @Volatile
@@ -90,7 +99,8 @@ class RecognitionSession(context: Context, val mode: String, private val result:
 
             val loadedLabels = if (mode == "alphabet") requireNotNull(alphabet).labels else requireNotNull(word).labels
             activeLabels = loadedLabels.toSet()
-            sampler = FrameSampler(config.getInt("sequenceLength"), config.getDouble("sampleFps"))
+            // sampler = FrameSampler(config.getInt("sequenceLength"), config.getDouble("sampleFps"))
+            sampler = TimedFrameSampler(config.getInt("sequenceLength"), config.getDouble("sampleFps"))
             wordIntervalMs = (1000.0 / config.getDouble("sampleFps")).toLong().coerceAtLeast(1L)
             current = current.copy(
                 labels = loadedLabels,
@@ -113,7 +123,8 @@ class RecognitionSession(context: Context, val mode: String, private val result:
             val fixtureFrames = AlphabetFixture.load(context)
 
             // Run inference directly, without preprocessing.
-            val logits = engine.predictRaw(fixtureFrames)
+            // val logits = engine.predictRaw(fixtureFrames)
+            val logits = engine.predictNormalized(fixtureFrames)
 
             require(logits.size == 30) {
                 "Expected 30 logits, got ${logits.size}"
@@ -151,23 +162,55 @@ class RecognitionSession(context: Context, val mode: String, private val result:
         }
     }
 
+    val windowSpanMs: Long get() = sampler.spanMs
+
+    fun setDiagnostics(enabled: Boolean) {
+        if (diagnosticsEnabled == enabled) return
+        diagnosticsEnabled = enabled
+        diagnosticsEpoch++
+        events.clear()
+        current = current.copy(snapshot = null)
+    }
+
+    private fun recordDiagnosticFrame(hands: List<HandDetection>, frame: FloatArray, time: Long, width: Int, height: Int) {
+        if (!diagnosticsEnabled) return
+        events.addLast(JSONObject().put("timestampMs", time).put("handCount", hands.size)
+            .put("imageWidth", width).put("imageHeight", height)
+            .put("frame", JSONArray(frame.toList()))
+            .put("detections", JSONArray(hands.map { h ->
+                JSONObject().put("label", h.label).put("score", h.score)
+                    .put("landmarks", JSONArray(h.points.map { p ->
+                        JSONObject().put("x", p.x).put("y", p.y).put("z", p.z)
+                    }))
+            })))
+        while (events.size > maxOf(150, current.total)) events.removeFirst()
+    }
+
     fun requestRecord() {
         if (!predicting.get()) recordRequested = true
     }
 
     private fun consumeOutcome() {
         val outcome = pending ?: return
-        pending = null; predicting.set(false); lastPredictionTime = SystemClock.elapsedRealtime()
+        // pending = null; predicting.set(false); lastPredictionTime = SystemClock.elapsedRealtime()
+        pending = null; predicting.set(false)
         current = current.copy(predicting = false)
         if (outcome.epoch != epoch) return
         if (outcome.error.isNotBlank()) {
+            candidate = ""; stableCount = 0
+            current = current.copy(confirmedPrediction = null)
             current = current.copy(error = outcome.error); return
         }
         val prediction = outcome.prediction ?: return
+/* Previous implementation retained.
         current = current.copy(prediction = prediction, snapshot = outcome.snapshot, error = "")
+*/
+        current = current.copy(prediction = prediction,
+            snapshot = outcome.snapshot.takeIf { diagnosticsEnabled && outcome.diagnosticsEpoch == diagnosticsEpoch }, error = "")
         if (mode == "word") {
             result(prediction.label); return
         }
+        /* Original two-prediction confirmation retained for comparison.
         if (prediction.label in activeLabels && prediction.confidence >= .65) {
             if (candidate == prediction.label) stableCount++ else {
                 candidate = prediction.label; stableCount = 1
@@ -178,21 +221,80 @@ class RecognitionSession(context: Context, val mode: String, private val result:
         } else {
             candidate = ""; stableCount = 0
         }
+        */
+        commitAlphabetPrediction(prediction)
+        logAlphabetDecision(prediction)
+    }
+
+    private fun logAlphabetDecision(prediction: Prediction) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - decisionLogAt < 1000) return
+        decisionLogAt = now
+        val reason = when {
+            prediction.label !in activeLabels -> "invalid_label"
+            prediction.confidence <= .65 -> "low_confidence"
+            stableCount < 2 -> "waiting_confirmation"
+            else -> "confirmed"
+        }
+        android.util.Log.d("AlphabetDecision",
+            "raw=${prediction.label} confidence=${prediction.confidence} stableCount=$stableCount " +
+                "display=${current.confirmedPrediction?.label} committed=$committed reason=$reason")
+    }
+
+    /* Previous single-prediction confirmation retained.
+    private fun commitAlphabetPrediction(prediction: Prediction) {
+        if (prediction.label in activeLabels && prediction.confidence > .65 &&
+            committed != prediction.label) {
+            committed = prediction.label
+            result(prediction.label)
+        }
+    }
+    */
+    private fun commitAlphabetPrediction(prediction: Prediction) {
+        if (prediction.label !in activeLabels || prediction.confidence <= .65) {
+            candidate = ""; stableCount = 0
+            current = current.copy(confirmedPrediction = null)
+            return
+        }
+        if (candidate == prediction.label) {
+            stableCount = minOf(stableCount + 1, 2)
+        } else {
+            candidate = prediction.label; stableCount = 1
+        }
+        current = current.copy(confirmedPrediction = prediction.takeIf { stableCount >= 2 })
+        if (stableCount >= 2 && committed != prediction.label) {
+            committed = prediction.label
+            result(prediction.label)
+        }
     }
 
     private fun submit(frames: Array<FloatArray>) {
         if (closed.get() || !predicting.compareAndSet(false, true)) return
+        // Measure cadence from submission so consuming a result does not waste another camera frame.
+        lastSubmissionTime = SystemClock.elapsedRealtime()
         val generation = epoch
+/* Previous implementation retained.
         val history = events.toList()
+*/
+        val captureDiagnostics = diagnosticsEnabled
+        val captureEpoch = diagnosticsEpoch
+        val history = if (captureDiagnostics) events.toList() else emptyList()
         current = current.copy(predicting = true, error = "")
         inference.execute {
             val outcome = try {
                 if (mode == "word") InferenceOutcome(
                     generation,
-                    requireNotNull(word).predict(frames)
+                    // requireNotNull(word).predict(frames)
+                    prediction = requireNotNull(word).predict(frames)
                 ) else {
                     val engine = requireNotNull(alphabet)
+                    val inferenceStart = SystemClock.elapsedRealtime()
                     val logits = engine.predictRaw(frames)
+                    val inferenceEnd = SystemClock.elapsedRealtime()
+                    if (inferenceEnd - inferenceLogAt >= 1000) {
+                        inferenceLogAt = inferenceEnd
+                        android.util.Log.d("AlphabetPerf", "inferenceMs=${inferenceEnd - inferenceStart}")
+                    }
                     val top3 = logits.indices
                         .sortedByDescending { logits[it] }
                         .take(3)
@@ -209,6 +311,7 @@ class RecognitionSession(context: Context, val mode: String, private val result:
                         engine.confidence(logits),
                         logits
                     )
+/* Previous implementation retained.
                     val snapshot = JSONObject().put("schemaVersion", 1)
                         .put("pipelineVersion", "alphabet-camera-v2")
                         .put("capturedAt", Instant.now().toString())
@@ -222,7 +325,23 @@ class RecognitionSession(context: Context, val mode: String, private val result:
                                 .put("confidence", prediction.confidence)
                                 .put("logits", JSONArray(logits.toList()))
                         )
-                    InferenceOutcome(generation, prediction, snapshot)
+
+*/
+                    val snapshot = if (captureDiagnostics) JSONObject().put("schemaVersion", 1)
+                        .put("pipelineVersion", "alphabet-camera-v3-timed")
+                        .put("capturedAt", Instant.now().toString())
+                        .put("frames", JSONArray(frames.map { JSONArray(it.toList()) }))
+                        .put("events", JSONArray(history))
+                        .put(
+                            "prediction",
+                            JSONObject().put("modelId", prediction.modelId)
+                                .put("modelSha256", engine.modelSha256).put("classIndex", index)
+                                .put("label", prediction.label)
+                                .put("confidence", prediction.confidence)
+                                .put("logits", JSONArray(logits.toList()))
+                        ) else null
+                    // InferenceOutcome(generation, prediction, snapshot)
+                    InferenceOutcome(generation, captureEpoch, prediction, snapshot)
                 }
             } catch (failure: Exception) {
                 InferenceOutcome(generation, error = failure.message ?: "Inference failed")
@@ -269,6 +388,7 @@ class RecognitionSession(context: Context, val mode: String, private val result:
             return current
         }
         val frame = tracker.encode(hands, time)
+/* Previous implementation retained.
         events.addLast(
             JSONObject().put("timestampMs", time).put("handCount", hands.size)
                 .put("imageWidth", width).put("imageHeight", height)
@@ -284,6 +404,10 @@ class RecognitionSession(context: Context, val mode: String, private val result:
                 }))
         )
         while (events.size > maxOf(150, current.total)) events.removeFirst()
+
+*/
+        recordDiagnosticFrame(hands, frame, time, width, height)
+        /* Original alphabet window/reset/scheduling retained for comparison.
         val (accepted, restarted) = sampler.append(frame, time)
         current = current.copy(count = sampler.count)
         if (restarted) {
@@ -301,6 +425,41 @@ class RecognitionSession(context: Context, val mode: String, private val result:
         consumeOutcome()
         if (accepted && !predicting.get() && now - lastPredictionTime >= 250) sampler.snapshot()
             ?.let(::submit)
+        return current
+        */
+        return processAlphabetWindow(hands, frame, time, now)
+    }
+
+    private fun processAlphabetWindow(
+        hands: List<HandDetection>, frame: FloatArray, time: Long, now: Long
+    ): CaptureState {
+        if (hands.isEmpty()) {
+            consecutiveNoHands++
+            if (consecutiveNoHands == 5) {
+                epoch++
+                hadHand = false; candidate = ""; stableCount = 0; committed = ""
+                sampler.reset(); tracker.reset()
+                // current = current.copy(count = 0, prediction = null, snapshot = null)
+                current = current.copy(count = 0, prediction = null, snapshot = null, confirmedPrediction = null)
+            }
+            // Drain completed work without committing a letter while the hand is absent.
+            if (consecutiveNoHands >= 5) consumeOutcome()
+            return current
+        }
+        consecutiveNoHands = 0
+        val (accepted, restarted) = sampler.append(frame, time)
+        current = current.copy(count = sampler.count)
+        if (restarted) {
+            epoch++; candidate = ""; stableCount = 0
+            // current = current.copy(prediction = null, snapshot = null)
+            current = current.copy(prediction = null, snapshot = null, confirmedPrediction = null)
+        }
+        hadHand = true
+        consumeOutcome()
+        // if (accepted && !predicting.get() && now - lastPredictionTime >= 60) {
+        if (accepted && !predicting.get() && now - lastSubmissionTime >= 60) {
+            sampler.snapshot()?.let(::submit)
+        }
         return current
     }
 

@@ -41,6 +41,12 @@ object ModelContracts {
         default("numThreads", 4)
         default("mirrorInput", false)
         default("swapHandedness", false)
+        // This released HandGCN binary expects the tester's person-perspective hand slots.
+        if (task == "alphabet" && sourceId == "handgcn_lite_dialect-bang-chu-cai_20261019_223626" &&
+            config.optString("modelSha256").equals(
+                "d632ebd7cedb77bd9e8cbf0cb5aeeebf11840e8bd092af376a0643ea56c106bd", ignoreCase = true)) {
+            config.put("swapHandedness", true)
+        }
         default("applySoftmax", true)
         default("outputType", if (config.getBoolean("applySoftmax")) "logits" else "probabilities")
         default("signatureKey", "")
