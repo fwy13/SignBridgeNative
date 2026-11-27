@@ -22,7 +22,6 @@
 - `:app:compileDebugKotlin --offline` thành công; `git diff --check` đạt.
 - Build cài đặt trên máy (`BUILD SUCCESSFUL` trong 15s); chưa ghi nhận kết quả test thực tế trên điện thoại sau thay đổi.
 
-
 ## Chữ còn nhẫm lần
 R -> chưa nhận diện được
 U -> còn nhẫm lẫn với V
