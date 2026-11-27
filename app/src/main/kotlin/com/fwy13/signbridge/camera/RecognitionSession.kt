@@ -279,6 +279,9 @@ class RecognitionSession(context: Context, val mode: String, private val result:
         val captureDiagnostics = diagnosticsEnabled
         val captureEpoch = diagnosticsEpoch
         val history = if (captureDiagnostics) events.toList() else emptyList()
+        val aspectX = if (mode == "alphabet" && current.width > 0 && current.height > 0) {
+            (current.width.toFloat() / current.height.toFloat()) / (16f / 9f)
+        } else 1f
         current = current.copy(predicting = true, error = "")
         inference.execute {
             val outcome = try {
@@ -289,7 +292,8 @@ class RecognitionSession(context: Context, val mode: String, private val result:
                 ) else {
                     val engine = requireNotNull(alphabet)
                     val inferenceStart = SystemClock.elapsedRealtime()
-                    val logits = engine.predictRaw(frames)
+                    // val logits = engine.predictRaw(frames)
+                    val logits = engine.predictRaw(frames, aspectX)
                     val inferenceEnd = SystemClock.elapsedRealtime()
                     if (inferenceEnd - inferenceLogAt >= 1000) {
                         inferenceLogAt = inferenceEnd

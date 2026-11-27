@@ -4,8 +4,9 @@ package com.fwy13.signbridge.models
 object HandPreprocessor {
     const val VERSION = "alphabet_hands126_v1"
     const val HANDGCN_VERSION = "handgcn_mediapipe126_v1"
-    fun prepare(raw: FloatArray, swapHandedness: Boolean, mirrorX: Boolean): FloatArray {
+    fun prepare(raw: FloatArray, swapHandedness: Boolean, mirrorX: Boolean, aspectX: Float = 1f): FloatArray {
         require(raw.size == 126 && raw.all { it.isFinite() }) { "Alphabet requires 126 finite raw coordinates" }
+        require(aspectX.isFinite() && aspectX > 0f) { "Alphabet aspectX must be positive and finite" }
         val out = FloatArray(126)
         for (targetHand in 0..1) {
             val sourceOffset = (if (swapHandedness) 1 - targetHand else targetHand) * 63
@@ -24,7 +25,7 @@ object HandPreprocessor {
             var hasScale = false
             for (j in 0..20) {
                 val p = sourceOffset + j * 3
-                val x = (if (mirrorX) 1f - raw[p] else raw[p]) - wristX
+                val x = ((if (mirrorX) 1f - raw[p] else raw[p]) - wristX) * aspectX
                 val y = raw[p + 1] - wristY
                 xs[j] = x
                 ys[j] = y
@@ -42,7 +43,7 @@ object HandPreprocessor {
                 val p = targetOffset + j * 3
                 out[p] = xs[j] / scale
                 out[p + 1] = ys[j] / scale
-                out[p + 2] = raw[sourceOffset + j * 3 + 2]
+                out[p + 2] = raw[sourceOffset + j * 3 + 2] * aspectX
             }
         }
         require(out.all { it.isFinite() }) { "Alphabet normalization overflow" }
@@ -53,7 +54,7 @@ object HandPreprocessor {
      * Preserve z unchanged, exactly as the web's normalizeHands126 does.
      * The swap is still controlled by the model manifest.
      */
-    fun prepareHandGcn(raw: FloatArray, swapHandedness: Boolean): FloatArray {
-        return prepare(raw, swapHandedness = swapHandedness, mirrorX = false)
+    fun prepareHandGcn(raw: FloatArray, swapHandedness: Boolean, aspectX: Float = 1f): FloatArray {
+        return prepare(raw, swapHandedness = swapHandedness, mirrorX = false, aspectX = aspectX)
     }
 }
