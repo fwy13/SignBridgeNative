@@ -279,7 +279,7 @@ class RecognitionSession(context: Context, val mode: String, private val result:
         val captureDiagnostics = diagnosticsEnabled
         val captureEpoch = diagnosticsEpoch
         val history = if (captureDiagnostics) events.toList() else emptyList()
-        val aspectX = if (mode == "alphabet" && current.width > 0 && current.height > 0) {
+        val aspectX = if (current.width > 0 && current.height > 0) {
             (current.width.toFloat() / current.height.toFloat()) / (16f / 9f)
         } else 1f
         current = current.copy(predicting = true, error = "")
@@ -288,7 +288,7 @@ class RecognitionSession(context: Context, val mode: String, private val result:
                 if (mode == "word") InferenceOutcome(
                     generation,
                     // requireNotNull(word).predict(frames)
-                    prediction = requireNotNull(word).predict(frames)
+                    prediction = requireNotNull(word).predict(frames, aspectX)
                 ) else {
                     val engine = requireNotNull(alphabet)
                     val inferenceStart = SystemClock.elapsedRealtime()
