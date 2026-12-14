@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "bundledSeededTag": "bundled-optimized-20261110",
+  "modes": {
+    "word": "mobile_optimized_hoa-de_20261110@bundled",
+    "alphabet": "mobile_optimized_bang-chu-cai_20261110@bundled",
+    "alphabetHandgcn": "mobile_optimized_bang-chu-cai_20261110@bundled"
+  },
+  "models": {
+    "mobile_optimized_hoa-de_20261110@bundled": {
+      "sourceModelId": "mobile_optimized_hoa-de_20261110",
+      "releaseTag": "bundled-optimized-20261110",
+      "displayName": "Hoa De Optimized (10-11-2026)",
+      "task": "word",
+      "runtime": "tflite",
+      "modelFile": "models/hoade_10_11_2026.tflite",
+      "modelSha256": "821c2f51525fd937bcc98231370b4644757bf49cbb4d71849bb2fa881b1af24a",
+      "labelsFile": "models/hoade_10_11_2026_labels.json",
+      "labelsSha256": "1b25df9ef97f72a50212fe65d1a4cbebe10563a1adf17bc9986b890c1edbf541",
+      "normalizationVersion": "hands126_v1",
+      "featureDimension": 126,
+      "sequenceLength": 60,
+      "classCount": 7,
+      "sampleFps": 20,
+      "swapHandedness": true,
+      "mirrorInput": false,
+      "applySoftmax": true,
+      "outputType": "logits"
+    },
+    "mobile_optimized_bang-chu-cai_20261110@bundled": {
+      "sourceModelId": "mobile_optimized_bang-chu-cai_20261110",
+      "releaseTag": "bundled-optimized-20261110",
+      "displayName": "Bang Chu Cai Optimized (10-11-2026)",
+      "task": "alphabet",
+      "runtime": "tflite",
+      "modelFile": "models/chucai_10_11_2026.tflite",
+      "modelSha256": "ee1f61f9c95be4ce7ea9e33303b352b8fa836ea89a340bf6ea25b5fc1c1fd2ab",
+      "labelsFile": "models/chucai_10_11_2026_labels.json",
+      "labelsSha256": "231ed80e3c20862ce0b29a52236508b1eb116be1cf7d51440efbf998f12582d8",
+      "normalizationVersion": "hands126_v1",
+      "featureDimension": 126,
+      "sequenceLength": 60,
+      "classCount": 30,
+      "sampleFps": 30,
+      "swapHandedness": true,
+      "mirrorInput": false,
+      "applySoftmax": true,
+      "outputType": "logits"
+    }
+  }
+}

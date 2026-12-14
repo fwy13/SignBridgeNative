@@ -84,6 +84,44 @@ fun VideoPlayer(
         }
     }
 
+    DisposableEffect(player) {
+        val currentPlayer = player
+        val reportPlaybackError: (PlaybackException) -> Unit = { failure ->
+            Log.w("SignBridgeVideo", "Video playback failed", failure)
+            error = "video_load_failed"
+            loading = false
+        }
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> loading = true
+                    Player.STATE_READY, Player.STATE_ENDED -> loading = false
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                reportPlaybackError(error)
+            }
+        }
+
+        currentPlayer?.addListener(listener)
+        when (currentPlayer?.playbackState) {
+            Player.STATE_BUFFERING -> loading = true
+            Player.STATE_READY, Player.STATE_ENDED -> loading = false
+        }
+
+        onDispose {
+            currentPlayer?.removeListener(listener)
+        }
+    }
+
+    DisposableEffect(player) {
+        onDispose {
+            player?.pause()
+            player?.release()
+        }
+    }
+
     LaunchedEffect(player, loop) {
         player?.repeatMode = if (loop) {
             Player.REPEAT_MODE_ONE

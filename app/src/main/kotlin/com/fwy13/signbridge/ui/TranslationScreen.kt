@@ -31,8 +31,12 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun TranslationScreen(vm: BridgeViewModel) {
     Column(
+        // Modifier
+        //     .fillMaxSize()
+        //     .padding(16.dp),
         Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -101,6 +105,7 @@ fun TranslationScreen(vm: BridgeViewModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CaptureScreen(vm: BridgeViewModel) {
+    var diagnosticsOpen by rememberSaveable(vm.captureMode) { mutableStateOf(false) }
     var state by remember(vm.captureMode) { mutableStateOf(CaptureState()) }
     var recordSignal by remember { mutableIntStateOf(0) }
     var cameraAttempt by remember { mutableIntStateOf(0) }
@@ -156,7 +161,9 @@ fun CaptureScreen(vm: BridgeViewModel) {
                     recordSignal = recordSignal,
                     modifier = Modifier.fillMaxSize(),
                     onState = { state = it },
-                    onResult = vm::result
+                    // onResult = vm::result
+                    onResult = vm::result,
+                    diagnosticsEnabled = diagnosticsOpen
                 )
             }
 
@@ -316,7 +323,8 @@ fun CaptureScreen(vm: BridgeViewModel) {
                         )
                     }
                 }
-                Diagnostics(state.snapshot, vm, state.labels)
+                // Diagnostics(state.snapshot, vm, state.labels)
+                Diagnostics(state.snapshot, vm, state.labels, diagnosticsOpen) { diagnosticsOpen = it }
             } else if (!vm.captureForRoom) {
                 OutlinedCard(onClick = {
                     vm.signsDraft = vm.recognized.joinToString(" · "); vm.editingSigns = true
@@ -404,9 +412,10 @@ fun CaptureScreen(vm: BridgeViewModel) {
 }
 
 @Composable
-private fun Diagnostics(snapshot: JSONObject?, vm: BridgeViewModel, labels: List<String>) {
+// private fun Diagnostics(snapshot: JSONObject?, vm: BridgeViewModel, labels: List<String>) {
+private fun Diagnostics(snapshot: JSONObject?, vm: BridgeViewModel, labels: List<String>, open: Boolean, onOpenChange: (Boolean) -> Unit) {
     val context = LocalContext.current
-    var open by rememberSaveable { mutableStateOf(false) }
+    // var open by rememberSaveable { mutableStateOf(false) }
     var expected by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(labels) {
         if (expected !in labels) expected = labels.firstOrNull().orEmpty()
@@ -429,7 +438,8 @@ private fun Diagnostics(snapshot: JSONObject?, vm: BridgeViewModel, labels: List
                     if (vm.texts.language == "en") "Capture samples saved." else "Đã lưu mẫu nhận diện."
             }
         }
-    TextButton(onClick = { open = !open }) {
+    // TextButton(onClick = { open = !open }) {
+    TextButton(onClick = { onOpenChange(!open) }) {
         Text(
             if (open) bilingual(
                 "Đóng ghi mẫu lỗi",
@@ -484,7 +494,8 @@ private fun CenteredRecognitionResult(
     alphabet: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val prediction = state.prediction
+    // val prediction = state.prediction
+    val prediction = if (alphabet) state.confirmedPrediction else state.prediction
 
     val resultText = when {
         state.countdown > 0 -> state.countdown.toString()

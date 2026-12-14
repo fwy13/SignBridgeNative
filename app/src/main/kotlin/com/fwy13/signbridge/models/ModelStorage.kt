@@ -90,6 +90,7 @@ class ModelStorage(private val context: Context) {
             val relative = packageDirectory.relativeTo(root).invariantSeparatorsPath
             local(relative)?.let { return it }
         }
+        root.walkTopDown().firstOrNull { it.isFile && it.name == "hand_landmarker.task" && it.length() > 0 }?.let { return it }
         error("hand_landmarker.task was not found in the installed release. Download the release again.")
     }
 
@@ -108,7 +109,43 @@ class ModelStorage(private val context: Context) {
         val file = required(name)
         return FileInputStream(file).use { it.channel.map(FileChannel.MapMode.READ_ONLY, 0, file.length()) }
     }
+    private fun ensureBundledModels() {
+        val bundledText = runCatching {
+            context.assets.open("models/tflite_models.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull() ?: return
+        val bundled = JSONObject(bundledText)
+        val bundledTag = bundled.optString("bundledSeededTag")
+        if (bundledTag.isBlank()) return
+        val registryFile = File(root, "tflite_models.json")
+        val saved = if (registryFile.isFile) JSONObject(registryFile.readText(Charsets.UTF_8))
+            else JSONObject().put("version", 1)
+        if (saved.optString("bundledSeededTag") == bundledTag) return
+
+        val bundledModels = bundled.optJSONObject("models") ?: return
+        val bundledModes = bundled.optJSONObject("modes") ?: return
+        val savedModels = saved.optJSONObject("models") ?: JSONObject().also { saved.put("models", it) }
+        val savedModes = saved.optJSONObject("modes") ?: JSONObject().also { saved.put("modes", it) }
+
+        bundledModels.keys().forEach { id ->
+            val entry = bundledModels.getJSONObject(id)
+            for (key in listOf("modelFile", "labelsFile", "metadataFile")) {
+                val rel = entry.optString(key)
+                if (rel.isBlank()) continue
+                val target = File(root, rel).canonicalFile
+                require(target.path.startsWith(root.path + File.separator)) { "Bundled path escapes app storage" }
+                target.parentFile?.mkdirs()
+                val bytes = context.assets.open(rel).use { it.readBytes() }
+                writeAtomic(target, bytes)
+            }
+            savedModels.put(id, JSONObject(entry.toString()))
+        }
+        bundledModes.keys().forEach { mode -> savedModes.put(mode, bundledModes.getString(mode)) }
+        saved.put("version", 1)
+        saved.put("bundledSeededTag", bundledTag)
+        writeAtomic(registryFile, saved.toString(2).toByteArray(Charsets.UTF_8))
+    }
     fun registry(): JSONObject = synchronized(registryLock) {
+        ensureBundledModels()
         val result = JSONObject()
             .put("version", 1)
             .put("models", JSONObject())

@@ -161,9 +161,9 @@ class WordEngine(private val storage: ModelStorage, val id: String, config: JSON
     }
 
     @Synchronized
-    fun predict(raw: Array<FloatArray>): Prediction {
+    fun predict(raw: Array<FloatArray>, aspectX: Float = 1f): Prediction {
         require(raw.size == length)
-        val output = predictNormalized(Array(length) { prepare(raw[it]) })
+        val output = predictNormalized(Array(length) { prepare(raw[it], aspectX) })
         val index = classIndex(output)
         return Prediction(id, index, labels[index], confidence(output), output)
     }
@@ -189,17 +189,18 @@ class WordEngine(private val storage: ModelStorage, val id: String, config: JSON
         return 1.0 / output.sumOf { exp(it.toDouble() - maximum) }
     }
 
-    fun prepare(input: FloatArray): FloatArray {
+    fun prepare(input: FloatArray, aspectX: Float = 1f): FloatArray {
         require(input.size == 126 && input.all(Float::isFinite))
+        require(aspectX.isFinite() && aspectX > 0f)
         return when (config.getString("normalizationVersion")) {
-            HandPreprocessor.VERSION -> HandPreprocessor.prepare(input, config.getBoolean("swapHandedness"), config.getBoolean("mirrorInput"))
-            HandPreprocessor.HANDGCN_VERSION -> HandPreprocessor.prepareHandGcn(input, config.getBoolean("swapHandedness"))
-            "hands126_v1" -> prepareLegacyWord(input)
+            HandPreprocessor.VERSION -> HandPreprocessor.prepare(input, config.getBoolean("swapHandedness"), config.getBoolean("mirrorInput"), aspectX)
+            HandPreprocessor.HANDGCN_VERSION -> HandPreprocessor.prepareHandGcn(input, config.getBoolean("swapHandedness"), aspectX)
+            "hands126_v1" -> prepareLegacyWord(input, aspectX)
             else -> error("Unsupported preprocessing")
         }
     }
 
-    private fun prepareLegacyWord(input: FloatArray): FloatArray {
+    private fun prepareLegacyWord(input: FloatArray, aspectX: Float = 1f): FloatArray {
         var raw = input
         if (config.optBoolean("swapHandedness", false)) raw = FloatArray(126) { input[if (it < 63) it + 63 else it - 63] }
         if (config.optBoolean("mirrorInput", false)) {
@@ -215,10 +216,10 @@ class WordEngine(private val storage: ModelStorage, val id: String, config: JSON
         for (hand in 0..1) {
             val offset = hand * 63
             val present = (0..20).filter { point -> (0..2).any { raw[offset + point * 3 + it] != 0f } }
-            val points = present.filter { it > 0 }.map { (raw[offset+it*3] - raw[offset]) to (raw[offset+it*3+1] - raw[offset+1]) }
+            val points = present.filter { it > 0 }.map { ((raw[offset+it*3] - raw[offset]) * aspectX) to (raw[offset+it*3+1] - raw[offset+1]) }
                 .filter { (x,y) -> x*x+y*y > 1e-12f }
             val scale = if (points.isEmpty()) 1f else maxOf(points.maxOf { it.first } - points.minOf { it.first }, points.maxOf { it.second } - points.minOf { it.second }).takeIf { it > 1e-6f } ?: 1f
-            for (point in present) { val at=offset+point*3; result[at]=(raw[at]-raw[offset])/scale; result[at+1]=(raw[at+1]-raw[offset+1])/scale; result[at+2]=raw[at+2] }
+            for (point in present) { val at=offset+point*3; result[at]=((raw[at]-raw[offset])*aspectX)/scale; result[at+1]=(raw[at+1]-raw[offset+1])/scale; result[at+2]=raw[at+2]*aspectX }
         }
         return result
     }

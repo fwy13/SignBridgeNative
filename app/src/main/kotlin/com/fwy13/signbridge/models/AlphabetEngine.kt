@@ -22,8 +22,8 @@ class AlphabetEngine(context: Context, requestedModelId: String? = null) : Close
     }
     val labels: List<String> get() = delegate.labels
     val modelSha256: String get() = delegate.modelSha256
-    fun prepare(raw: FloatArray): FloatArray = delegate.prepare(raw)
-    fun predictRaw(frames: Array<FloatArray>): FloatArray = delegate.predict(frames).logits
+    fun prepare(raw: FloatArray, aspectX: Float = 1f): FloatArray = delegate.prepare(raw, aspectX)
+    fun predictRaw(frames: Array<FloatArray>, aspectX: Float = 1f): FloatArray = delegate.predict(frames, aspectX).logits
     fun predictNormalized(frames: Array<FloatArray>): FloatArray = delegate.predictNormalized(frames)
     fun classIndex(output: FloatArray): Int = delegate.classIndex(output)
     fun confidence(output: FloatArray): Double = delegate.confidence(output)

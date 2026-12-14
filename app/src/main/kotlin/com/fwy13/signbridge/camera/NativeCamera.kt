@@ -43,11 +43,25 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
+private fun createLoggedLandmarker(create: (Delegate) -> HandLandmarker): HandLandmarker {
+    return try {
+        create(Delegate.GPU).also {
+            android.util.Log.d("HandTrackingConfig", "delegate=GPU")
+        }
+    } catch (failure: Exception) {
+        android.util.Log.w("HandTrackingConfig", "GPU initialization failed; trying CPU", failure)
+        create(Delegate.CPU).also {
+            android.util.Log.d("HandTrackingConfig", "delegate=CPU")
+        }
+    }
+}
+
 @OptIn(TransformExperimental::class)
 @Composable
 fun NativeCamera(
     mode: String, recordSignal: Int, modifier: Modifier = Modifier, onState: (CaptureState) -> Unit,
-    onResult: (String) -> Unit, onQr: (String) -> Unit = {}
+    // onResult: (String) -> Unit, onQr: (String) -> Unit = {}
+    onResult: (String) -> Unit, onQr: (String) -> Unit = {}, diagnosticsEnabled: Boolean = false
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -65,6 +79,8 @@ fun NativeCamera(
     val stateCallback by rememberUpdatedState(onState)
     val resultCallback by rememberUpdatedState(onResult)
     val qrCallback by rememberUpdatedState(onQr)
+    val diagnostics = remember { AtomicBoolean(false) }
+    SideEffect { diagnostics.set(diagnosticsEnabled) }
     val requested = remember { AtomicInteger(recordSignal) }
     SideEffect { requested.set(recordSignal) }
     var overlay by remember(mode) { mutableStateOf(CaptureState()) }
@@ -173,7 +189,12 @@ fun NativeCamera(
         executor.execute {
             try {
                 if (mode != "qr") {
-                    val path = ModelStorage(context).requiredHandLandmarker().absolutePath
+                    // val path = ModelStorage(context).requiredHandLandmarker().absolutePath
+                    val storage = ModelStorage(context)
+                    val task = storage.requiredHandLandmarker()
+                    val path = task.absolutePath
+                    android.util.Log.d("HandTrackingConfig",
+                        "task=${task.name} sha256=${storage.sha(task.relativeTo(storage.root).invariantSeparatorsPath)}")
                     fun create(delegate: Delegate) = HandLandmarker.createFromOptions(
                         context, HandLandmarker.HandLandmarkerOptions.builder()
                             .setBaseOptions(
@@ -184,11 +205,14 @@ fun NativeCamera(
                             .setMinHandDetectionConfidence(.5f)
                             .setMinHandPresenceConfidence(.5f).setMinTrackingConfidence(.5f).build()
                     )
+                    /* Previous delegate selection retained.
                     landmarker = try {
                         create(Delegate.GPU)
                     } catch (_: Exception) {
                         create(Delegate.CPU)
                     }
+                    */
+                    landmarker = createLoggedLandmarker(::create)
                     session = RecognitionSession(
                         context,
                         mode
@@ -213,11 +237,18 @@ fun NativeCamera(
                                     .build()
                                 boundPreview = cameraPreview; boundAnalysis = analysis
                                 var lastTime = -1L
+                                var perfAt = android.os.SystemClock.elapsedRealtime()
+                                var perfFrames = 0
+                                var bitmapMs = 0L
+                                var trackingMs = 0L
+                                var processingMs = 0L
+                                var geometryLogged = false
                                 analysis.setAnalyzer(executor) { image ->
                                     var bitmap: Bitmap? = null;
                                     var upright: Bitmap? = null
                                     try {
                                         if (alive.get()) {
+                                            val frameStart = android.os.SystemClock.elapsedRealtime()
                                             bitmap = image.toBitmap()
                                             upright =
                                                 if (image.imageInfo.rotationDegrees == 0) bitmap else Bitmap.createBitmap(
@@ -230,6 +261,13 @@ fun NativeCamera(
                                                     true
                                                 )
                                             val frame = requireNotNull(upright)
+                                            val bitmapDone = android.os.SystemClock.elapsedRealtime()
+                                            if (mode != "qr" && !geometryLogged) {
+                                                geometryLogged = true
+                                                android.util.Log.d("HandTrackingConfig",
+                                                    "source=${image.width}x${image.height} crop=${image.cropRect} " +
+                                                        "rotation=${image.imageInfo.rotationDegrees} bitmap=${frame.width}x${frame.height} front=$front")
+                                            }
                                             val sourceTransform = transformFactory.getOutputTransform(image)
                                             if (mode == "qr") {
                                                 val pixels =
@@ -279,6 +317,8 @@ fun NativeCamera(
                                                 } finally {
                                                     mp.close()
                                                 }
+                                                val trackingDone = android.os.SystemClock.elapsedRealtime()
+                                                session?.setDiagnostics(diagnostics.get())
                                                 val hands =
                                                     detection.landmarks().mapIndexed { i, points ->
                                                         val category =
@@ -305,6 +345,16 @@ fun NativeCamera(
                                                     frame.width,
                                                     frame.height
                                                 )
+                                                val processingDone = android.os.SystemClock.elapsedRealtime()
+                                                perfFrames++
+                                                bitmapMs += bitmapDone - frameStart
+                                                trackingMs += trackingDone - bitmapDone
+                                                processingMs += processingDone - trackingDone
+                                                if (processingDone - perfAt >= 1000) {
+                                                    android.util.Log.d("AlphabetPerf", "fps=${perfFrames * 1000.0 / (processingDone - perfAt)} bitmapMs=${bitmapMs / perfFrames} trackingMs=${trackingMs / perfFrames} processMs=${processingMs / perfFrames} windowMs=${session?.windowSpanMs} image=${frame.width}x${frame.height}")
+                                                    perfAt = processingDone; perfFrames = 0
+                                                    bitmapMs = 0; trackingMs = 0; processingMs = 0
+                                                }
                                                 // Capture dimensions before the bitmap is recycled.
                                                 val frameWidth = frame.width.toFloat()
                                                 val frameHeight = frame.height.toFloat()

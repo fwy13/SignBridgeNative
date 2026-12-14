@@ -76,7 +76,53 @@ class FrameSampler(private val capacity: Int = 60, private val sampleFps: Double
         push(frame.copyOf()); lastBin=bin
         return true to restarted
     }
+    /* Original full-window snapshot retained for comparison.
     fun snapshot(): Array<FloatArray>? = if (frames.size == capacity) {
         Array(capacity) { frames[(next+it)%capacity].copyOf() }
     } else null
+    */
+    fun snapshot(): Array<FloatArray>? {
+        if (frames.size < minOf(30, capacity)) return null
+        // Preserve the model's fixed sequence length; pad missing oldest frames like the tester.
+        val missing = capacity - frames.size
+        return Array(capacity) { index ->
+            if (index < missing) FloatArray(126)
+            else frames[(next + index - missing) % frames.size].copyOf()
+        }
+    }
+}
+
+/** Two seconds of real observations, resampled without zero padding. */
+class TimedFrameSampler(private val capacity: Int = 60, private val sampleFps: Double = 30.0) {
+    private data class Observation(val time: Long, val frame: FloatArray)
+    private val observations = ArrayDeque<Observation>()
+    init { require(capacity > 0 && sampleFps.isFinite() && sampleFps > 0) }
+    val count: Int get() = observations.size
+    val spanMs: Long get() = if (observations.size < 2) 0 else observations.last().time - observations.first().time
+    fun reset() = observations.clear()
+    fun append(frame: FloatArray, time: Long): Pair<Boolean, Boolean> {
+        require(frame.size == 126 && frame.all(Float::isFinite))
+        val previous = observations.lastOrNull()?.time
+        if (previous != null && time <= previous) return false to false
+        // val restarted = previous != null && time - previous > 500
+        val restarted = previous != null && time - previous > 2000
+        if (restarted) reset()
+        if (!restarted && previous != null && time - previous < 1000.0 / sampleFps) return false to false
+        observations.addLast(Observation(time, frame.copyOf()))
+        while (observations.size > 1 && time - observations.first().time > 2000) observations.removeFirst()
+        return true to restarted
+    }
+    fun snapshot(): Array<FloatArray>? {
+        // Require real startup evidence; duplicated observations cannot establish confidence.
+        if (observations.size < 6 || spanMs < 1000) return null
+        val frames = observations.toList()
+        val start = frames.first().time
+        var source = 0
+        return Array(capacity) { index ->
+            val target = start + if (capacity == 1) spanMs else spanMs * index / (capacity - 1)
+            while (source + 1 < frames.size &&
+                kotlin.math.abs(frames[source + 1].time - target) <= kotlin.math.abs(frames[source].time - target)) source++
+            frames[source].frame.copyOf()
+        }
+    }
 }
